@@ -162,6 +162,7 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
  <div class="chips" id="chips" role="toolbar" aria-label="그룹"></div>
 </div></header>
 
+<div class="wrap" id="fileBanner" hidden style="padding:0 16px"><div class="progress err" style="margin:6px 0 4px">지금은 PC에 있는 파일로 열려 있습니다. 휴대폰과 같은 명함을 보려면 인터넷 주소로 여세요.<br><a id="webLink" style="color:inherit;font-weight:700" href="https://namws-creator.github.io/cardbook/">인터넷 주소로 열기 →</a></div></div>
 <main class="wrap"><div class="list" id="list"></div></main>
 
 <div class="dock"><div class="wrap">
@@ -612,6 +613,8 @@ $('#btnAddGroup2').onclick=async()=>{await addGroup();render()};
 $('#sortSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;sortMode=b.dataset.sort;localStorage.setItem('cardbook-sort',sortMode);renderGroupList();render()};
 
 /* ---------- 자동 동기화 (구글 시트) ---------- */
+const WEB_URL='https://namws-creator.github.io/cardbook/';
+const IS_MOBILE=matchMedia('(pointer:coarse)').matches&&/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 const syncCfg=()=>{try{return JSON.parse(localStorage.getItem('cardbook-sync'))||null}catch{return null}};
 const setCfg=c=>c?localStorage.setItem('cardbook-sync',JSON.stringify(c)):localStorage.removeItem('cardbook-sync');
 let syncing=false,syncAgain=false,syncTimer=null,lastSyncAt=0;
@@ -691,8 +694,9 @@ $('#syncPill').onclick=()=>syncNow();
 $('#btnSyncOff').onclick=()=>{if(!confirm('이 기기의 동기화를 끊을까요?\n이 기기의 명함은 그대로 남고, 구글 시트의 명함도 지워지지 않습니다.'))return;setCfg(null);renderSyncUi();toast('동기화를 끊었습니다')};
 $('#btnSyncShare').onclick=async()=>{
  const c=syncCfg();if(!c)return;
- const link=location.origin+location.pathname+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))));
- try{if(navigator.share){await navigator.share({title:'명함첩 동기화 연결',url:link});return}}catch(e){if(e.name==='AbortError')return}
+ const link=WEB_URL+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))));
+ // 휴대폰에서만 공유창 사용 (PC 크롬·파일로 연 화면에서는 공유창이 탭을 죽이는 경우가 있음)
+ if(IS_MOBILE&&location.protocol==='https:'&&navigator.share){try{await navigator.share({title:'명함첩 동기화 연결',url:link});return}catch(e){if(e.name==='AbortError')return}}
  try{await navigator.clipboard.writeText(link);toast('연결 링크를 복사했습니다. 다른 기기에서 열어 주세요')}catch{prompt('이 링크를 다른 기기에서 여세요',link)}
 };
 async function checkSyncLink(){
@@ -711,6 +715,7 @@ setInterval(()=>{if(!document.hidden&&syncCfg()&&Date.now()-lastSyncAt>60000)syn
 (async()=>{
  try{await migrateOld();cards=(await dbAll()).filter(c=>!c.deleted)}catch(e){toast('저장공간을 열 수 없습니다. 비공개 모드라면 일반 모드로 열어 주세요.');cards=[]}
  loadGroups();render();renderSyncUi();
+ if(location.protocol==='file:'){$('#fileBanner').hidden=false;const c=syncCfg();if(c)$('#webLink').href=WEB_URL+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))))}
  if(syncCfg()){setSync('동기화 대기');syncNow()}
  checkSyncLink();
  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
