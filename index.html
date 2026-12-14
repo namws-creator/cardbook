@@ -109,6 +109,30 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 .hint{font-size:13px;color:var(--sub);margin:8px 4px 0}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translate(-50%,20px);background:#1b2a24;color:#fff;padding:10px 18px;border-radius:22px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:100;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+#dlgCam{background:#000;color:#fff}
+#dlgCam::backdrop{background:#000}
+@media (min-width:760px){#dlgCam{width:100%;height:100%;max-height:none;border-radius:0}}
+.cam{position:relative;width:100%;height:100%;overflow:hidden;background:#000}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam .frame{position:absolute;left:50%;top:44%;width:min(88vw,calc(62vh * 1.8));aspect-ratio:9/5;transform:translate(-50%,-50%);border-radius:12px;box-shadow:0 0 0 200vmax rgba(0,0,0,.55);pointer-events:none}
+.cam .frame i{position:absolute;width:28px;height:28px;border:4px solid #fff}
+.cam .frame i:nth-child(1){left:-2px;top:-2px;border-right:0;border-bottom:0;border-radius:12px 0 0 0}
+.cam .frame i:nth-child(2){right:-2px;top:-2px;border-left:0;border-bottom:0;border-radius:0 12px 0 0}
+.cam .frame i:nth-child(3){left:-2px;bottom:-2px;border-right:0;border-top:0;border-radius:0 0 0 12px}
+.cam .frame i:nth-child(4){right:-2px;bottom:-2px;border-left:0;border-top:0;border-radius:0 0 12px 0}
+.cam .frame .mid{position:absolute;left:10%;right:10%;top:50%;border-top:1px dashed rgba(255,255,255,.35)}
+.cam .guide{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);text-align:center;font-size:16px;font-weight:600;text-shadow:0 1px 3px rgba(0,0,0,.6);padding:0 20px}
+.cam .guide small{display:block;font-weight:400;font-size:13px;opacity:.8;margin-top:2px}
+.cam .top-bar{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 8px) 8px 0}
+.cam .top-bar button{height:44px;padding:0 14px;color:#fff;font-size:16px;border-radius:22px}
+.cam .top-bar button[aria-pressed=true]{background:rgba(255,255,255,.25)}
+.cam .bottom{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:16px 20px calc(env(safe-area-inset-bottom) + 24px)}
+.cam .bottom .side{width:72px;height:44px;color:#fff;font-size:15px}
+.shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;padding:4px;background:none}
+.shutter span{display:block;width:100%;height:100%;border-radius:50%;background:#fff;transition:transform .1s}
+.shutter:active span{transform:scale(.88)}
+.cam .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+.cam .msg{position:absolute;left:24px;right:24px;top:40%;text-align:center;font-size:15px;line-height:1.6}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -144,6 +168,17 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fileAlbum" accept="image/*" hidden>
 <input type="file" id="fileBackup" accept="application/json,.json" hidden>
+
+<!-- 촬영 (가로 명함 가이드) -->
+<dialog id="dlgCam"><div class="cam">
+ <video id="camVideo" playsinline autoplay muted></video>
+ <div class="frame" id="camFrame"><i></i><i></i><i></i><i></i><div class="mid"></div></div>
+ <div class="guide" id="camGuide">명함을 가로로 놓고 틀에 꽉 맞춰 주세요<small>그림자·빛 반사가 없게, 흔들리지 않게</small></div>
+ <div class="msg" id="camMsg" hidden></div>
+ <div class="top-bar"><button type="button" id="camClose">✕ 닫기</button><button type="button" id="camTorch" aria-pressed="false" hidden>⚡ 플래시</button></div>
+ <div class="bottom"><button type="button" class="side" id="camAlbum">앨범</button><button type="button" class="shutter" id="camShot" aria-label="촬영"><span></span></button><span class="side"></span></div>
+ <div class="flash" id="camFlash"></div>
+</div></dialog>
 
 <!-- 편집 -->
 <dialog id="dlgEdit"><form class="sheet" id="form" method="dialog" novalidate>
@@ -413,7 +448,51 @@ async function onPick(e){
  try{const c=await fileToCanvas(file);openEdit(null,c)}catch(err){toast(err.message)}
 }
 $('#fileCam').onchange=$('#fileAlbum').onchange=onPick;
-$('#btnCam').onclick=()=>$('#fileCam').click();
+/* ---------- 앱 안 카메라 (가로 명함 틀) ---------- */
+let camStream=null;
+function stopCam(){if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('#camVideo').srcObject=null}
+async function openCam(){
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.isSecureContext){$('#fileCam').click();return}
+ const v=$('#camVideo');$('#camMsg').hidden=true;$('#camShot').disabled=false;$('#camTorch').hidden=true;$('#camTorch').setAttribute('aria-pressed','false');
+ showCam();
+ try{
+  camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+  if(!$('#dlgCam').open){stopCam();return}
+  v.srcObject=camStream;await v.play().catch(()=>{});
+  const track=camStream.getVideoTracks()[0],caps=track.getCapabilities?track.getCapabilities():{};
+  if(caps.torch)$('#camTorch').hidden=false;
+  if(caps.focusMode&&caps.focusMode.includes('continuous'))track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});
+ }catch(e){
+  stopCam();$('#camShot').disabled=true;$('#camMsg').hidden=false;
+  $('#camMsg').textContent=e&&e.name==='NotAllowedError'?'카메라 사용이 허용되지 않았습니다.\n브라우저 설정에서 이 사이트의 카메라를 허용하거나, 아래 [앨범]으로 사진을 고르세요.':'카메라를 열 수 없습니다. 아래 [앨범]으로 사진을 고르세요.';
+  $('#camMsg').style.whiteSpace='pre-line';
+ }
+}
+function showCam(){const d=$('#dlgCam');if(!d.open)d.showModal()}
+function closeCam(){stopCam();const d=$('#dlgCam');if(d.open)d.close()}
+function grabFrame(){
+ const v=$('#camVideo'),vw=v.videoWidth,vh=v.videoHeight;if(!vw||!vh)return null;
+ const box=v.getBoundingClientRect(),fr=$('#camFrame').getBoundingClientRect();
+ const s=Math.max(box.width/vw,box.height/vh),ox=(box.width-vw*s)/2,oy=(box.height-vh*s)/2;
+ const pad=.04; // 틀보다 살짝 넓게 잘라서 가장자리 글자가 잘리지 않게
+ let x=(fr.left-box.left-ox)/s,y=(fr.top-box.top-oy)/s,w=fr.width/s,h=fr.height/s;
+ x-=w*pad;y-=h*pad;w*=1+2*pad;h*=1+2*pad;
+ x=Math.max(0,x);y=Math.max(0,y);w=Math.min(vw-x,w);h=Math.min(vh-y,h);
+ const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);
+ c.getContext('2d').drawImage(v,x,y,w,h,0,0,c.width,c.height);return c;
+}
+$('#camShot').onclick=()=>{
+ const c=grabFrame();if(!c){toast('카메라가 아직 준비되지 않았습니다');return}
+ const f=$('#camFlash');f.style.opacity='.8';setTimeout(()=>f.style.opacity='0',120);
+ if(navigator.vibrate)navigator.vibrate(30);
+ closeCam();openEdit(null,c);
+};
+$('#camClose').onclick=closeCam;
+$('#dlgCam').addEventListener('cancel',e=>{e.preventDefault();closeCam()});
+$('#camAlbum').onclick=()=>{closeCam();$('#fileAlbum').click()};
+$('#camTorch').onclick=async()=>{const b=$('#camTorch'),on=b.getAttribute('aria-pressed')!=='true';try{await camStream.getVideoTracks()[0].applyConstraints({advanced:[{torch:on}]});b.setAttribute('aria-pressed',String(on))}catch{b.hidden=true}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&camStream)closeCam()});
+$('#btnCam').onclick=openCam;
 $('#btnAlbum').onclick=()=>$('#fileAlbum').click();
 $('#btnManual').onclick=()=>openEdit(null,null);
 $('#btnRotate').onclick=()=>{
