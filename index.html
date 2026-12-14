@@ -107,6 +107,9 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 .seg button{flex:1;height:36px;border-radius:8px;font-size:14px}
 .seg button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.1);font-weight:600}
 .hint{font-size:13px;color:var(--sub);margin:8px 4px 0}
+.sync-pill{height:32px;padding:0 12px;border-radius:16px;background:var(--card);border:1px solid var(--line);font-size:13px;color:var(--sub);white-space:nowrap}
+.sync-pill.err{color:var(--danger);border-color:#f0c8c4}
+.sync-pill.ok{color:var(--pri)}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translate(-50%,20px);background:#1b2a24;color:#fff;padding:10px 18px;border-radius:22px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:100;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 #dlgCam{background:#000;color:#fff}
@@ -152,6 +155,7 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 <header><div class="wrap">
  <div class="top">
   <h1>명함첩<small id="total"></small></h1>
+  <button class="sync-pill" id="syncPill" hidden></button>
   <button class="icon-btn" id="openSettings" aria-label="그룹 관리 · 백업"><svg><use href="#i-menu"/></svg></button>
  </div>
  <div class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="이름, 회사, 전화번호 검색" autocomplete="off"></div>
@@ -218,6 +222,24 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 <dialog id="dlgSet"><div class="sheet">
  <div class="sheet-head"><button type="button" class="txt-btn l" data-close>닫기</button><h2>그룹 · 백업</h2><span style="min-width:60px"></span></div>
  <div class="sheet-body">
+  <h4>자동 동기화 (휴대폰 ↔ 컴퓨터)</h4>
+  <div id="syncOff">
+   <fieldset>
+    <label class="f"><span>주소</span><input id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="f"><span>비밀번호</span><input id="syncKey" type="password" autocomplete="off"></label>
+   </fieldset>
+   <button type="button" class="btn pri" id="btnSyncOn" style="width:100%">연결하기</button>
+   <p class="hint">구글 시트에 동기화 서버를 한 번 설치하면, 휴대폰과 컴퓨터의 명함이 자동으로 맞춰집니다. <a href="https://github.com/namws-creator/cardbook/blob/main/%EB%8F%99%EA%B8%B0%ED%99%94_%EC%84%A4%EC%B9%98%EB%B0%A9%EB%B2%95.md" target="_blank" rel="noopener">설치 방법 보기</a></p>
+  </div>
+  <div id="syncOn" hidden>
+   <div class="rows"><div class="row"><span>상태</span><div id="syncInfo"></div></div></div>
+   <div class="stack">
+    <button type="button" class="btn pri" id="btnSyncNow">지금 동기화</button>
+    <button type="button" class="btn" id="btnSyncShare">다른 기기 연결 링크 보내기</button>
+    <button type="button" class="btn danger" id="btnSyncOff">이 기기 동기화 끊기</button>
+   </div>
+   <p class="hint">연결 링크에는 비밀번호가 들어 있으니 본인에게만 보내세요 (예: 카톡 '나와의 채팅').</p>
+  </div>
   <h4>정렬</h4>
   <div class="seg" id="sortSeg"><button type="button" data-sort="name">이름순</button><button type="button" data-sort="company">회사순</button><button type="button" data-sort="recent">최근 추가순</button></div>
   <h4>그룹 관리</h4>
@@ -249,8 +271,11 @@ function store(mode,fn){return dbp.then(db=>new Promise((res,rej)=>{const t=db.t
 const dbAll=()=>store('readonly',s=>s.getAll());
 const dbPut=c=>store('readwrite',s=>s.put(c));
 const dbDel=id=>store('readwrite',s=>s.delete(id));
-function saveGroups(){localStorage.setItem('cardbook-groups',JSON.stringify(groups))}
-function loadGroups(){try{groups=JSON.parse(localStorage.getItem('cardbook-groups'))}catch{groups=null}if(!Array.isArray(groups))groups=[...DEFAULT_GROUPS];for(const c of cards)if(c.group&&!groups.includes(c.group))groups.push(c.group);saveGroups()}
+const dbGet=id=>store('readonly',s=>s.get(id));
+// 고친 명함은 dirty 표시 → 동기화 때 올라감
+function saveCard(c,keepTime){if(!keepTime)c.updated=Date.now();c.dirty=true;return dbPut(c).then(()=>scheduleSync())}
+function saveGroups(touch=true){localStorage.setItem('cardbook-groups',JSON.stringify(groups));if(touch){localStorage.setItem('cardbook-groups-updated',String(Date.now()));scheduleSync()}}
+function loadGroups(){try{groups=JSON.parse(localStorage.getItem('cardbook-groups'))}catch{groups=null}if(!Array.isArray(groups))groups=[...DEFAULT_GROUPS];for(const c of cards)if(c.group&&!groups.includes(c.group))groups.push(c.group);saveGroups(false)}
 async function migrateOld(){
  const old=localStorage.getItem('business-card-book-v1');if(!old||localStorage.getItem('cardbook-migrated'))return;
  try{for(const o of JSON.parse(old)){await dbPut({id:o.id||uid(),name:o.person||'',company:o.company||'',mobile:/^01/.test((o.phone||'').replace(/\D/g,''))?o.phone:'',phone:/^01/.test((o.phone||'').replace(/\D/g,''))?'':(o.phone||''),email:o.email||'',group:o.group||'거래처',memo:'',raw:o.notes||'',created:+o.id||Date.now(),updated:Date.now()})}localStorage.setItem('cardbook-migrated','1')}catch(e){console.warn(e)}
@@ -302,7 +327,7 @@ async function renameGroup(g){
  const n=(prompt('새 이름',g)||'').trim();if(!n||n===g)return;
  if(groups.includes(n)&&!confirm(`'${n}' 그룹이 이미 있습니다. 두 그룹을 합칠까요?`))return;
  groups=groups.includes(n)?groups.filter(x=>x!==g):groups.map(x=>x===g?n:x);saveGroups();
- for(const c of cards)if(c.group===g){c.group=n;await dbPut(c)}
+ for(const c of cards)if(c.group===g){c.group=n;await saveCard(c)}
  if(curGroup===g)curGroup=n;renderGroupList();render();toast('그룹 이름을 바꿨습니다');
 }
 async function deleteGroup(g){
@@ -310,7 +335,7 @@ async function deleteGroup(g){
  if(groups.length<=1){toast('그룹은 하나 이상 있어야 합니다');return}
  const rest=groups.filter(x=>x!==g);
  if(!confirm(mine.length?`'${g}' 그룹을 삭제합니다.\n안에 있는 명함 ${mine.length}장은 '${rest[0]}' 그룹으로 옮깁니다.`:`'${g}' 그룹을 삭제할까요?`))return;
- for(const c of mine){c.group=rest[0];await dbPut(c)}
+ for(const c of mine){c.group=rest[0];await saveCard(c)}
  groups=rest;saveGroups();if(curGroup===g)curGroup='';renderGroupList();render();
 }
 
@@ -505,16 +530,16 @@ $('#form').onsubmit=async e=>{
  for(const k of FIELDS)c[k]=f.elements[k].value.trim();
  for(const k of ['mobile','phone','fax'])if(c[k])c[k]=fmtPhone(c[k]);
  if(!c.name&&!c.company&&!c.mobile&&!c.phone){toast('이름·회사·전화번호 중 하나는 입력해 주세요');f.elements.name.focus();return}
- c.id=c.id||uid();c.group=editGroup||groups[0];c.created=c.created||Date.now();c.updated=Date.now();c.raw=rawText;
- if(srcCanvas)c.img=thumbOf(srcCanvas);
- try{await dbPut(c)}catch{toast('저장하지 못했습니다. 브라우저 저장공간을 확인하세요.');return}
+ c.id=c.id||uid();c.group=editGroup||groups[0];c.created=c.created||Date.now();c.raw=rawText;
+ if(srcCanvas){c.img=thumbOf(srcCanvas);c.imgDirty=true}
+ try{await saveCard(c)}catch{toast('저장하지 못했습니다. 브라우저 저장공간을 확인하세요.');return}
  cards=cards.filter(x=>x.id!==c.id).concat(c);ocrTicket++;
  closeDlg('#dlgEdit');if(viewing&&viewing.id===c.id)openView(c);
  render();toast(editing?'수정했습니다':`'${c.group}'에 저장했습니다`);
 };
 $('#btnDelete').onclick=async()=>{
  if(!editing||!confirm(`${editing.name||editing.company||'이 명함'}을(를) 삭제할까요?`))return;
- await dbDel(editing.id);cards=cards.filter(x=>x.id!==editing.id);
+ if(syncCfg())await saveCard({id:editing.id,deleted:true});else await dbDel(editing.id);cards=cards.filter(x=>x.id!==editing.id);
  closeDlg('#dlgEdit');closeDlg('#dlgView');render();toast('삭제했습니다');
 };
 
@@ -528,7 +553,7 @@ function openView(c){
  const rows=[['휴대폰',c.mobile,'tel:'],['전화',c.phone,'tel:'],['팩스',c.fax],['이메일',c.email,'mailto:'],['웹사이트',c.web,'https://'],['주소',c.address,'map'],['메모',c.memo]].filter(r=>r[1]).map(([k,v,p])=>el('div',{class:'row'},el('span',{},k),
   p==='map'?el('a',{href:'https://map.naver.com/p/search/'+encodeURIComponent(v),target:'_blank',rel:'noopener'},v):p?el('a',{href:p==='https://'?(/^https?:/i.test(v)?v:p+v):p+v.replace(p==='tel:'?/[^\d+]/g:/^$/,''),target:p==='https://'?'_blank':undefined,rel:'noopener'},v):el('div',{style:'white-space:pre-wrap'},v)));
  const move=el('select',{style:'flex:1;min-width:0;border:0;background:none;outline:none;font-size:16px','aria-label':'그룹 이동'},...groups.map(g=>{const o=new Option(g,g);o.selected=g===c.group;return o}));
- move.onchange=async()=>{c.group=move.value;c.updated=Date.now();await dbPut(c);render();toast(`'${c.group}'(으)로 옮겼습니다`)};
+ move.onchange=async()=>{c.group=move.value;await saveCard(c);render();toast(`'${c.group}'(으)로 옮겼습니다`)};
  $('#viewBody').replaceChildren(
   c.img?el('div',{class:'photo'},el('img',{src:c.img,alt:'명함 사진'})):'',
   el('div',{class:'detail-card'},el('h3',{},c.name||c.company||'(이름 없음)'),el('div',{class:'t'},[c.title,c.dept,c.name?c.company:''].filter(Boolean).join(' · '))),
@@ -564,7 +589,7 @@ $('#fileBackup').onchange=async e=>{
  const file=e.target.files[0];e.target.value='';if(!file)return;
  try{
   const data=JSON.parse(await file.text());const list=Array.isArray(data)?data:data.cards;if(!Array.isArray(list))throw 0;
-  let n=0;for(const o of list){if(!o||typeof o!=='object')continue;const c={...o,id:o.id||uid(),name:o.name??o.person??'',group:o.group||groups[0]};await dbPut(c);cards=cards.filter(x=>x.id!==c.id).concat(c);n++}
+  let n=0;for(const o of list){if(!o||typeof o!=='object')continue;const c={...o,id:o.id||uid(),name:o.name??o.person??'',group:o.group||groups[0]};delete c.deleted;c.imgDirty=!!c.img&&!c.imgId;await saveCard(c,true);cards=cards.filter(x=>x.id!==c.id).concat(c);n++}
   for(const g of [...(data.groups||[]),...cards.map(c=>c.group)])if(g&&!groups.includes(g))groups.push(g);saveGroups();
   renderGroupList();render();toast(`명함 ${n}장을 불러왔습니다`);
  }catch{toast('명함첩 백업 파일이 아닙니다')}
@@ -586,10 +611,108 @@ $('#openSettings').onclick=()=>{renderGroupList();showDlg('#dlgSet')};
 $('#btnAddGroup2').onclick=async()=>{await addGroup();render()};
 $('#sortSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;sortMode=b.dataset.sort;localStorage.setItem('cardbook-sort',sortMode);renderGroupList();render()};
 
+/* ---------- 자동 동기화 (구글 시트) ---------- */
+const syncCfg=()=>{try{return JSON.parse(localStorage.getItem('cardbook-sync'))||null}catch{return null}};
+const setCfg=c=>c?localStorage.setItem('cardbook-sync',JSON.stringify(c)):localStorage.removeItem('cardbook-sync');
+let syncing=false,syncAgain=false,syncTimer=null,lastSyncAt=0;
+function setSync(text,kind){const p=$('#syncPill');p.hidden=!syncCfg();p.textContent=text;p.className='sync-pill'+(kind?' '+kind:'');const i=$('#syncInfo');if(i)i.textContent=text}
+function scheduleSync(ms=1500){if(!syncCfg())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,ms)}
+async function syncCall(cfg,body){
+ const r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...body,key:cfg.key}),redirect:'follow'});
+ let j;try{j=await r.json()}catch{throw new Error('동기화 주소가 맞지 않습니다 (웹 앱 주소인지, 액세스가 "모든 사용자"인지 확인)')}
+ if(!j.ok)throw new Error(j.error==='key'?'동기화 비밀번호가 맞지 않습니다':j.error==='no-key'?'서버 코드의 SYNC_KEY 비밀번호를 먼저 정해 주세요':'동기화 오류: '+(j.error||'알 수 없음'));
+ return j;
+}
+function packCard(c){const o={...c};delete o.dirty;delete o.imgDirty;if(!c.imgDirty)delete o.img;return o}
+async function applyServer(res,cfg,pushedImg){
+ for(const s of res.cards||[]){
+  const local=await dbGet(s.id);
+  if(local&&local.dirty&&(local.updated||0)>(s.updated||0))continue; // 이 기기가 더 최근에 고침 → 다음 동기화 때 올라감
+  if(s.deleted){await dbDel(s.id);continue}
+  const m={...s,dirty:false,imgDirty:false};delete m.rev;delete m.deleted;
+  if(local&&local.img&&s.imgId&&(local.imgId===s.imgId||pushedImg.has(s.id)))m.img=local.img;
+  await dbPut(m);
+ }
+ const lgu=+localStorage.getItem('cardbook-groups-updated')||0;
+ if(cfg.merge){ // 처음 연결: 양쪽 그룹을 합침
+  const u=[...(res.groups||[])];for(const g of groups)if(!u.includes(g))u.push(g);
+  groups=u.length?u:groups;cfg.merge=false;saveGroups(true);
+ }else if((res.groupsUpdated||0)>lgu&&Array.isArray(res.groups)&&res.groups.length){
+  groups=res.groups;localStorage.setItem('cardbook-groups',JSON.stringify(groups));localStorage.setItem('cardbook-groups-updated',String(res.groupsUpdated));
+ }
+ cfg.since=res.now;setCfg(cfg);
+}
+async function syncNow(){
+ let cfg=syncCfg();if(!cfg)return;
+ if(syncing){syncAgain=true;return}
+ if(!navigator.onLine){setSync('오프라인 · 연결되면 동기화','err');return}
+ syncing=true;setSync('동기화 중…');
+ try{
+  const dirty=(await dbAll()).filter(c=>c.dirty);
+  do{
+   const batch=dirty.splice(0,8),pushedImg=new Set(batch.filter(b=>b.imgDirty).map(b=>b.id));
+   const res=await syncCall(cfg,{action:'sync',since:cfg.since||0,changes:batch.map(packCard),groups,groupsUpdated:+localStorage.getItem('cardbook-groups-updated')||0});
+   for(const b of batch){const cur=await dbGet(b.id);if(!cur||cur.updated!==b.updated)continue;if(cur.deleted)await dbDel(b.id);else{cur.dirty=false;cur.imgDirty=false;await dbPut(cur)}}
+   cfg=syncCfg()||cfg;await applyServer(res,cfg,pushedImg);
+  }while(dirty.length);
+  // 사진은 따로 받아 옴 (없는 것만)
+  cards=(await dbAll()).filter(c=>!c.deleted);
+  for(const g of cards.map(c=>c.group))if(g&&!groups.includes(g)){groups.push(g);saveGroups(false)}
+  render();
+  const need=cards.filter(c=>c.imgId&&!c.img).map(c=>c.id);
+  const byImg=new Map(cards.map(c=>[c.imgId,c.id]));
+  for(let i=0;i<need.length;i+=6){
+   setSync(`사진 받는 중… ${Math.min(i+6,need.length)}/${need.length}`);
+   const ids=need.slice(i,i+6).map(id=>cards.find(c=>c.id===id).imgId);
+   const r=await syncCall(cfg,{action:'imgs',ids});
+   for(const [imgId,data] of Object.entries(r.imgs||{})){if(!data)continue;const c=await dbGet(byImg.get(imgId));if(c&&c.imgId===imgId){c.img=data;await dbPut(c)}}
+   cards=(await dbAll()).filter(c=>!c.deleted);render();
+  }
+  lastSyncAt=Date.now();
+  setSync('동기화됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}),'ok');
+ }catch(e){setSync(e.message&&e.message.length<40?e.message:'동기화 실패 · 눌러서 다시','err');if(e.message&&e.message.length>=40)console.warn(e);if($('#dlgSet').open)toast(e.message||'동기화 실패')}
+ finally{syncing=false;if(syncAgain){syncAgain=false;scheduleSync(300)}}
+}
+async function connectSync(url,key){
+ url=(url||'').trim();key=(key||'').trim();
+ if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){toast('구글 앱스 스크립트 웹 앱 주소를 넣어 주세요');return false}
+ if(!key){toast('비밀번호를 넣어 주세요');return false}
+ const cfg={url,key,since:0,merge:true};
+ try{setSync('연결 확인 중…');$('#syncPill').hidden=false;await syncCall(cfg,{action:'ping'})}catch(e){toast(e.message);setSync('');$('#syncPill').hidden=true;return false}
+ setCfg(cfg);
+ // 이 기기에 있던 명함을 모두 올림
+ for(const c of await dbAll()){c.dirty=true;c.imgDirty=!!c.img;await dbPut(c)}
+ renderSyncUi();await syncNow();toast('동기화를 연결했습니다');return true;
+}
+function renderSyncUi(){const on=!!syncCfg();$('#syncOff').hidden=on;$('#syncOn').hidden=!on;$('#syncPill').hidden=!on;if(!on){$('#syncUrl').value='';$('#syncKey').value=''}}
+$('#btnSyncOn').onclick=()=>connectSync($('#syncUrl').value,$('#syncKey').value);
+$('#btnSyncNow').onclick=()=>syncNow();
+$('#syncPill').onclick=()=>syncNow();
+$('#btnSyncOff').onclick=()=>{if(!confirm('이 기기의 동기화를 끊을까요?\n이 기기의 명함은 그대로 남고, 구글 시트의 명함도 지워지지 않습니다.'))return;setCfg(null);renderSyncUi();toast('동기화를 끊었습니다')};
+$('#btnSyncShare').onclick=async()=>{
+ const c=syncCfg();if(!c)return;
+ const link=location.origin+location.pathname+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))));
+ try{if(navigator.share){await navigator.share({title:'명함첩 동기화 연결',url:link});return}}catch(e){if(e.name==='AbortError')return}
+ try{await navigator.clipboard.writeText(link);toast('연결 링크를 복사했습니다. 다른 기기에서 열어 주세요')}catch{prompt('이 링크를 다른 기기에서 여세요',link)}
+};
+async function checkSyncLink(){
+ const m=location.hash.match(/sync=([^&]+)/);if(!m)return;
+ history.replaceState(null,'',location.pathname+location.search);
+ let d;try{d=JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))))}catch{toast('연결 링크가 올바르지 않습니다');return}
+ if(syncCfg()&&syncCfg().url===d.u){toast('이미 동기화에 연결된 기기입니다');return}
+ if(confirm('이 기기를 명함첩 자동 동기화에 연결할까요?\n이 기기에 있던 명함도 함께 합쳐집니다.'))await connectSync(d.u,d.k);
+}
+window.addEventListener('online',()=>scheduleSync(500));
+window.addEventListener('offline',()=>syncCfg()&&setSync('오프라인 · 연결되면 동기화','err'));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastSyncAt>20000)scheduleSync(300)});
+setInterval(()=>{if(!document.hidden&&syncCfg()&&Date.now()-lastSyncAt>60000)syncNow()},30000);
+
 /* ---------- 시작 ---------- */
 (async()=>{
- try{await migrateOld();cards=await dbAll()}catch(e){toast('저장공간을 열 수 없습니다. 비공개 모드라면 일반 모드로 열어 주세요.');cards=[]}
- loadGroups();render();
+ try{await migrateOld();cards=(await dbAll()).filter(c=>!c.deleted)}catch(e){toast('저장공간을 열 수 없습니다. 비공개 모드라면 일반 모드로 열어 주세요.');cards=[]}
+ loadGroups();render();renderSyncUi();
+ if(syncCfg()){setSync('동기화 대기');syncNow()}
+ checkSyncLink();
  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 })();
