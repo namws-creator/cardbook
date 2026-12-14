@@ -27,6 +27,7 @@ function doPost(e) {
   try {
     if (req.action === 'ping') return out_({ ok: true });
     if (req.action === 'imgs') return out_({ ok: true, imgs: getImgs_(req.ids || []) });
+    if (req.action === 'ocr') return out_(ocr_(req.img));
     if (req.action === 'sync') {
       const lock = LockService.getScriptLock();
       lock.waitLock(30000);
@@ -159,6 +160,30 @@ function getImgs_(ids) {
   return res;
 }
 
+/**
+ * 구글 드라이브 OCR로 명함 글자 읽기.
+ * 필요: Apps Script 편집기 왼쪽 [서비스 +] → 'Drive API' 추가.
+ */
+function ocr_(dataUrl) {
+  if (typeof Drive === 'undefined') return { ok: false, error: 'no-drive-service' };
+  const b64 = String(dataUrl || '').split(',')[1];
+  if (!b64) return { ok: false, error: 'no-image' };
+  const blob = Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', 'ocr.jpg');
+  const folderId = folder_().getId();
+  let id;
+  if (Drive.Files.create) { // Drive API v3
+    id = Drive.Files.create({ name: '_ocr_임시', mimeType: MimeType.GOOGLE_DOCS, parents: [folderId] }, blob, { ocrLanguage: 'ko' }).id;
+  } else { // Drive API v2
+    id = Drive.Files.insert({ title: '_ocr_임시', mimeType: MimeType.GOOGLE_DOCS, parents: [{ id: folderId }] }, blob, { ocr: true, ocrLanguage: 'ko' }).id;
+  }
+  try {
+    const text = DocumentApp.openById(id).getBody().getText();
+    return { ok: true, text: text };
+  } finally {
+    trash_(id);
+  }
+}
+
 function out_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -166,5 +191,6 @@ function out_(o) {
 /** 설치 확인용: 편집기에서 이 함수를 한 번 실행하면 권한 승인 창이 뜨고, 시트·폴더가 만들어집니다. */
 function 설치확인() {
   cardSheet_(); setSheet_(); folder_();
+  if (typeof Drive === 'undefined') { Logger.log('⚠ 왼쪽 [서비스 +] 에서 Drive API 를 추가해야 구글 인식이 됩니다.'); }
   Logger.log('준비 완료. 이제 [배포] → [새 배포] → 웹 앱으로 배포하세요.');
 }
