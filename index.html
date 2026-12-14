@@ -151,6 +151,15 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 .pick-foot{display:flex;gap:8px;margin-top:10px}
 .pick-foot button{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:15px}
 #rawBox{display:none!important}
+.mine-btn{height:36px;padding:0 12px;border-radius:18px;background:var(--pri);color:#fff;font-size:14px;font-weight:600;white-space:nowrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.two .btn{height:46px;font-size:15px}
+.qr-box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center;margin-bottom:12px}
+.qr-box #mineQr svg{width:min(240px,70vw);height:auto;display:block;margin:0 auto}
+.act-list{display:flex;flex-direction:column;gap:8px}
+.act-list button{height:50px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.act-list button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
+.mine-tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--pri);color:#fff;margin-left:6px;vertical-align:2px}
 .view-seg{margin:0 0 6px}
 .view-seg button{height:32px}
 .co-sec{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
@@ -182,6 +191,7 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
  <div class="top">
   <h1>명함첩<small id="total"></small></h1>
   <button class="sync-pill" id="syncPill" hidden></button>
+  <button class="mine-btn" id="openMine">내 명함</button>
   <button class="icon-btn" id="openSettings" aria-label="그룹 관리 · 백업"><svg><use href="#i-menu"/></svg></button>
  </div>
  <div class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="이름, 회사, 전화번호 검색" autocomplete="off"></div>
@@ -251,6 +261,12 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 <dialog id="dlgView"><div class="sheet">
  <div class="sheet-head"><button type="button" class="txt-btn l" data-close>닫기</button><h2></h2><button type="button" class="txt-btn" id="btnEdit">수정</button></div>
  <div class="sheet-body" id="viewBody"></div>
+</div></dialog>
+
+<!-- 내 명함 -->
+<dialog id="dlgMine"><div class="sheet">
+ <div class="sheet-head"><button type="button" class="txt-btn l" data-close>닫기</button><h2>내 명함</h2><span style="min-width:60px"></span></div>
+ <div class="sheet-body" id="mineBody"></div>
 </div></dialog>
 
 <!-- 설정 -->
@@ -348,7 +364,7 @@ function render(){
 function itemEl(c,inCompany){return el('button',{class:'item',onclick:()=>openView(c)},
   c.img?el('img',{class:'thumb',src:c.img,alt:'',loading:'lazy'}):el('div',{class:'thumb'},(c.name||c.company||'?').slice(0,1)),
   el('div',{class:'txt'},
-   el('div',{class:'n'},c.name||c.company||'(이름 없음)',c.title?el('span',{},c.title):null),
+   el('div',{class:'n'},c.name||c.company||'(이름 없음)',c.title?el('span',{},c.title):null,c.id===myCardId()?el('b',{class:'mine-tag'},'내 명함'):null),
    el('div',{class:'c'},(inCompany?[c.dept,c.mobile||c.phone]:[c.company&&c.name?c.company:'',c.dept]).filter(Boolean).join(' · ')||c.mobile||c.phone||'',!curGroup&&c.group?el('span',{class:'tag'},c.group):null)))}
 /* ---------- 업체별 보기 ---------- */
 let viewMode=localStorage.getItem('cardbook-view')||'card';const openCos=new Set();
@@ -673,7 +689,7 @@ $('#camShot').onclick=async()=>{
  shooting=false;$('#camShot').disabled=false;
  closeCam();openEdit(null,c);
 };
-$('#camClose').onclick=closeCam;
+$('#camClose').onclick=()=>{pendingMine=false;closeCam()};
 $('#dlgCam').addEventListener('cancel',e=>{e.preventDefault();closeCam()});
 $('#camAlbum').onclick=()=>{closeCam();$('#fileAlbum').click()};
 $('#camTorch').onclick=async()=>{const b=$('#camTorch'),on=b.getAttribute('aria-pressed')!=='true';try{await camStream.getVideoTracks()[0].applyConstraints({advanced:[{torch:on}]});b.setAttribute('aria-pressed',String(on))}catch{b.hidden=true}};
@@ -697,6 +713,7 @@ $('#form').onsubmit=async e=>{
  cards=cards.filter(x=>x.id!==c.id).concat(c);ocrTicket++;
  closeDlg('#dlgEdit');if(viewing&&viewing.id===c.id)openView(c);
  render();toast(editing?'수정했습니다':`'${c.group}'에 저장했습니다`);
+ if(pendingMine&&!editing){pendingMine=false;localStorage.setItem('cardbook-mycard',c.id);toast('내 명함으로 등록했습니다');openMine()}
 };
 $('#btnDelete').onclick=async()=>{
  if(!editing||!confirm(`${editing.name||editing.company||'이 명함'}을(를) 삭제할까요?`))return;
@@ -719,6 +736,8 @@ function openView(c){
   c.img?el('div',{class:'photo'},el('img',{src:c.img,alt:'명함 사진'})):'',
   el('div',{class:'detail-card'},el('h3',{},c.name||c.company||'(이름 없음)'),el('div',{class:'t'},[c.title,c.dept,c.name?c.company:''].filter(Boolean).join(' · '))),
   el('div',{class:'acts'},...acts,save),
+  el('div',{class:'two'},el('button',{type:'button',class:'btn',onclick:()=>shareCard(c)},'명함 공유하기'),
+   el('button',{type:'button',class:'btn',onclick:()=>{if(myCardId()===c.id){localStorage.removeItem('cardbook-mycard');toast('내 명함 지정을 풀었습니다')}else{localStorage.setItem('cardbook-mycard',c.id);toast('내 명함으로 지정했습니다')}openView(c);render()}},myCardId()===c.id?'내 명함 해제':'내 명함으로 지정')),
   rows.length?el('div',{class:'rows'},...rows):'',
   el('div',{class:'rows'},el('label',{class:'row',style:'align-items:center'},el('span',{},'그룹'),move)),
   el('p',{class:'hint'},'등록 '+new Date(c.created||Date.now()).toLocaleDateString('ko-KR')));
@@ -726,10 +745,73 @@ function openView(c){
 }
 $('#btnEdit').onclick=()=>viewing&&openEdit(viewing,null);
 
+
+/* ---------- 명함 공유 · 내 명함 ---------- */
+let pendingMine=false;
+const myCardId=()=>localStorage.getItem('cardbook-mycard')||'';
+function cardText(c){
+ const L=[[c.name,c.title].filter(Boolean).join(' '),[c.company,c.dept].filter(Boolean).join(' · ')].filter(Boolean);
+ for(const [k,v] of [['휴대폰',c.mobile],['전화',c.phone],['팩스',c.fax],['이메일',c.email],['웹',c.web],['주소',c.address]])if(v)L.push(k+' '+v);
+ return L.join('\n');
+}
+function dataUrlToFile(url,name){const [h,b]=url.split(',');const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new File([u],name,{type:(h.match(/data:([^;]+)/)||[])[1]||'image/jpeg'})}
+function actionSheet(title,items){
+ const host=[...document.querySelectorAll('dialog[open]')].pop()||document.body;
+ const sh=el('div',{class:'pick-sheet'},el('div',{class:'pick-txt'},title),
+  el('div',{class:'act-list'},...items.map(it=>el('button',{type:'button',class:it.pri?'pri':'',onclick:()=>{sh.remove();it.fn()}},it.label)),el('button',{type:'button',onclick:()=>sh.remove()},'닫기')));
+ host.append(sh);
+}
+async function shareText(text,title){
+ if(IS_MOBILE&&navigator.share){try{await navigator.share({title,text});return}catch(e){if(e.name==='AbortError')return}}
+ try{await navigator.clipboard.writeText(text);toast('명함 내용을 복사했습니다. 카톡 등에 붙여넣으세요')}catch{prompt('복사해서 보내세요',text)}
+}
+async function shareWithPhoto(c){
+ const text=cardText(c),title=(c.name||c.company||'명함')+' 명함';
+ if(IS_MOBILE&&navigator.share&&c.img){
+  const files=[dataUrlToFile(c.img,(c.name||c.company||'명함')+'.jpg')];
+  if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({title,text,files});return}catch(e){if(e.name==='AbortError')return}}
+ }
+ if(!IS_MOBILE&&c.img){download((c.name||c.company||'명함')+'.jpg',dataUrlToFile(c.img,'x.jpg'),'image/jpeg');}
+ shareText(text,title);
+}
+function shareCard(c){
+ const items=[];
+ if(c.img)items.push({label:'사진과 함께 보내기',pri:true,fn:()=>shareWithPhoto(c)});
+ items.push({label:'글자로만 보내기 (카톡·문자)',pri:!c.img,fn:()=>shareText(cardText(c),(c.name||'')+' 명함')});
+ items.push({label:'연락처 파일(.vcf) 저장',fn:()=>downloadVcf(c)});
+ actionSheet((c.name||c.company||'명함')+' 공유',items);
+}
+async function openMine(){
+ const c=cards.find(x=>x.id===myCardId()),body=$('#mineBody');
+ if(!c){
+  if(myCardId())localStorage.removeItem('cardbook-mycard');
+  body.replaceChildren(
+   el('div',{class:'empty',style:'padding:30px 10px'},el('strong',{},'내 명함이 아직 없습니다'),'내 명함을 등록하면 QR코드로 바로 주고받고, 카톡으로 보낼 수 있어요.'),
+   el('div',{class:'stack'},
+    el('button',{type:'button',class:'btn pri',onclick:()=>{pendingMine=true;closeDlg('#dlgMine');openCam()}},'내 명함 촬영해서 등록'),
+    el('button',{type:'button',class:'btn',onclick:()=>{pendingMine=true;closeDlg('#dlgMine');openEdit(null,null)}},'직접 입력해서 등록')),
+   el('p',{class:'hint'},'이미 저장해 둔 명함이 내 명함이면, 목록에서 그 명함을 열고 [내 명함으로 지정]을 누르세요.'));
+  showDlg('#dlgMine');return;
+ }
+ body.replaceChildren(
+  el('div',{class:'detail-card'},el('h3',{},c.name||c.company||''),el('div',{class:'t'},[c.title,c.dept,c.name?c.company:''].filter(Boolean).join(' · ')),
+   el('div',{class:'t',style:'margin-top:6px'},[c.mobile,c.email].filter(Boolean).join('  ·  '))),
+  el('div',{class:'qr-box'},el('div',{id:'mineQr'},'QR 만드는 중…'),el('p',{class:'hint',style:'margin:10px 0 0'},'상대방이 휴대폰 카메라로 이 QR을 찍으면 내 연락처가 바로 저장됩니다')),
+  el('div',{class:'stack'},
+   el('button',{type:'button',class:'btn pri',onclick:()=>shareCard(c)},'내 명함 보내기 (카톡·문자)'),
+   el('button',{type:'button',class:'btn',onclick:()=>{closeDlg('#dlgMine');openEdit(c,null)}},'내 명함 수정'),
+   el('button',{type:'button',class:'btn',onclick:()=>{localStorage.removeItem('cardbook-mycard');render();openMine()}},'다른 명함으로 바꾸기')),
+  c.img?el('div',{class:'photo',style:'margin-top:12px'},el('img',{src:c.img,alt:'내 명함 사진'})):'');
+ showDlg('#dlgMine');
+ try{await loadQr();if(qrcode.stringToBytesFuncs&&qrcode.stringToBytesFuncs['UTF-8'])qrcode.stringToBytes=qrcode.stringToBytesFuncs['UTF-8'];
+  const q=qrcode(0,'L');q.addData(vcfText(c,true));q.make();$('#mineQr').innerHTML=q.createSvgTag({cellSize:4,margin:2})}
+ catch(e){$('#mineQr').textContent='QR을 만들지 못했습니다 (인터넷 연결 확인)'}
+}
+$('#openMine').onclick=()=>openMine();
 /* ---------- 내보내기 ---------- */
 function download(name,text,type){const b=new Blob([text],{type}),a=el('a',{href:URL.createObjectURL(b),download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 const vesc=s=>(s||'').replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/([,;])/g,'\\$1');
-function downloadVcf(c){
+function vcfText(c,forQr){
  const L=['BEGIN:VCARD','VERSION:3.0',`N:${vesc(c.name)};;;;`,`FN:${vesc(c.name||c.company)}`];
  if(c.company||c.dept)L.push(`ORG:${vesc(c.company)}${c.dept?';'+vesc(c.dept):''}`);
  if(c.title)L.push('TITLE:'+vesc(c.title));
@@ -739,10 +821,10 @@ function downloadVcf(c){
  if(c.email)L.push('EMAIL;TYPE=INTERNET,WORK:'+c.email);
  if(c.web)L.push('URL:'+(/^https?:/i.test(c.web)?c.web:'https://'+c.web));
  if(c.address)L.push(`ADR;TYPE=WORK:;;${vesc(c.address)};;;;`);
- const note=[c.group&&'그룹: '+c.group,c.memo].filter(Boolean).join('\n');if(note)L.push('NOTE:'+vesc(note));
- L.push('END:VCARD');
- download((c.name||c.company||'명함')+'.vcf',L.join('\r\n'),'text/vcard;charset=utf-8');
+ if(!forQr){const note=[c.group&&'그룹: '+c.group,c.memo].filter(Boolean).join('\n');if(note)L.push('NOTE:'+vesc(note))}
+ L.push('END:VCARD');return L.join('\r\n');
 }
+function downloadVcf(c){download((c.name||c.company||'명함')+'.vcf',vcfText(c),'text/vcard;charset=utf-8')}
 const stamp=()=>new Date().toISOString().slice(0,10);
 $('#btnExport').onclick=()=>{download(`명함첩_백업_${stamp()}.json`,JSON.stringify({app:'cardbook',version:2,groups,cards}),'application/json');toast(`명함 ${cards.length}장을 백업했습니다`)};
 $('#btnImport').onclick=()=>$('#fileBackup').click();
@@ -765,7 +847,7 @@ $('#btnCsv').onclick=()=>{
 /* ---------- 설정/대화상자 ---------- */
 function showDlg(s){const d=$(s);if(!d.open)d.showModal();d.querySelector('.sheet-body').scrollTop=0}
 function closeDlg(s){const d=$(s);if(d.open)d.close()}
-for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const d=b.closest('dialog');if(d.id==='dlgEdit')ocrTicket++;if(d.id==='dlgView')viewing=null;d.close()};
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const d=b.closest('dialog');if(d.id==='dlgEdit'){ocrTicket++;pendingMine=false}if(d.id==='dlgView')viewing=null;d.close()};
 $('#dlgEdit').addEventListener('cancel',()=>ocrTicket++);
 $('#dlgView').addEventListener('close',()=>viewing=null);
 $('#openSettings').onclick=()=>{renderGroupList();showDlg('#dlgSet')};
