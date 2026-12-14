@@ -236,7 +236,13 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
    <div class="rows"><div class="row"><span>상태</span><div id="syncInfo"></div></div></div>
    <div class="stack">
     <button type="button" class="btn pri" id="btnSyncNow">지금 동기화</button>
-    <button type="button" class="btn" id="btnSyncShare">다른 기기 연결 링크 보내기</button>
+    <button type="button" class="btn" id="btnSyncShare">다른 기기 연결 (QR · 링크)</button>
+    <div id="shareBox" hidden style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center">
+     <div style="font-weight:600;margin-bottom:4px">휴대폰 카메라로 QR을 찍으세요</div>
+     <div class="hint" style="margin:0 0 10px">찍으면 나오는 주소를 열고 [확인]을 누르면 연결됩니다</div>
+     <div id="qr" style="display:inline-block;background:#fff;padding:8px;border-radius:8px;min-height:40px"></div>
+     <button type="button" class="btn" id="btnCopyLink" style="width:100%;margin-top:10px">링크 복사 (카톡으로 보낼 때)</button>
+    </div>
     <button type="button" class="btn danger" id="btnSyncOff">이 기기 동기화 끊기</button>
    </div>
    <p class="hint">연결 링크에는 비밀번호가 들어 있으니 본인에게만 보내세요 (예: 카톡 '나와의 채팅').</p>
@@ -285,7 +291,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
 /* ---------- 목록 ---------- */
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='class')e.className=v;else if(k.startsWith('on'))e[k]=v;else if(v!==undefined&&v!==null&&v!==false)e.setAttribute(k,v===true?'':v)}for(const k of kids.flat())if(k!=null&&k!==false)e.append(k);return e}
-function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2200)}
+function toast(msg){const t=$('#toast'),top=[...document.querySelectorAll('dialog[open]')].pop();if(t.parentNode!==(top||document.body))(top||document.body).append(t);t.textContent=msg;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2200)}
 const norm=s=>(s||'').toLowerCase().replace(/[\s\-().]/g,'');
 function render(){
  $('#total').textContent=cards.length?cards.length+'장':'';
@@ -692,13 +698,18 @@ $('#btnSyncOn').onclick=()=>connectSync($('#syncUrl').value,$('#syncKey').value)
 $('#btnSyncNow').onclick=()=>syncNow();
 $('#syncPill').onclick=()=>syncNow();
 $('#btnSyncOff').onclick=()=>{if(!confirm('이 기기의 동기화를 끊을까요?\n이 기기의 명함은 그대로 남고, 구글 시트의 명함도 지워지지 않습니다.'))return;setCfg(null);renderSyncUi();toast('동기화를 끊었습니다')};
+function syncLink(){const c=syncCfg();return c?WEB_URL+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key}))))):''}
+let qrLib=null;
+function loadQr(){return qrLib||=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';s.onload=res;s.onerror=()=>{qrLib=null;s.remove();rej(new Error('QR을 만들지 못했습니다'))};document.head.append(s)})}
 $('#btnSyncShare').onclick=async()=>{
- const c=syncCfg();if(!c)return;
- const link=WEB_URL+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))));
- // 휴대폰에서만 공유창 사용 (PC 크롬·파일로 연 화면에서는 공유창이 탭을 죽이는 경우가 있음)
+ const link=syncLink();if(!link)return;
+ // 휴대폰에서는 공유창 (PC 크롬·파일로 연 화면에서는 공유창이 탭을 죽이는 경우가 있어 쓰지 않음)
  if(IS_MOBILE&&location.protocol==='https:'&&navigator.share){try{await navigator.share({title:'명함첩 동기화 연결',url:link});return}catch(e){if(e.name==='AbortError')return}}
- try{await navigator.clipboard.writeText(link);toast('연결 링크를 복사했습니다. 다른 기기에서 열어 주세요')}catch{prompt('이 링크를 다른 기기에서 여세요',link)}
+ const box=$('#shareBox');box.hidden=!box.hidden;if(box.hidden)return;
+ try{await loadQr();const q=qrcode(0,'M');q.addData(link);q.make();$('#qr').innerHTML=q.createSvgTag({cellSize:4,margin:2});box.scrollIntoView({block:'nearest',behavior:'smooth'})}
+ catch(e){$('#qr').textContent='QR을 만들지 못했습니다. 아래 [링크 복사]를 쓰세요.'}
 };
+$('#btnCopyLink').onclick=async()=>{const link=syncLink();try{await navigator.clipboard.writeText(link);$('#btnCopyLink').textContent='✓ 복사했습니다 — 카톡 나와의 채팅에 붙여넣기';toast('연결 링크를 복사했습니다')}catch{prompt('이 링크를 복사해 다른 기기에서 여세요',link)}};
 async function checkSyncLink(){
  const m=location.hash.match(/sync=([^&]+)/);if(!m)return;
  history.replaceState(null,'',location.pathname+location.search);
@@ -715,7 +726,7 @@ setInterval(()=>{if(!document.hidden&&syncCfg()&&Date.now()-lastSyncAt>60000)syn
 (async()=>{
  try{await migrateOld();cards=(await dbAll()).filter(c=>!c.deleted)}catch(e){toast('저장공간을 열 수 없습니다. 비공개 모드라면 일반 모드로 열어 주세요.');cards=[]}
  loadGroups();render();renderSyncUi();
- if(location.protocol==='file:'){$('#fileBanner').hidden=false;const c=syncCfg();if(c)$('#webLink').href=WEB_URL+'#sync='+encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({u:c.url,k:c.key})))))}
+ if(location.protocol==='file:'){$('#fileBanner').hidden=false;if(syncCfg())$('#webLink').href=syncLink()}
  if(syncCfg()){setSync('동기화 대기');syncNow()}
  checkSyncLink();
  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
