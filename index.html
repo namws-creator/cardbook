@@ -151,6 +151,17 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
 .pick-foot{display:flex;gap:8px;margin-top:10px}
 .pick-foot button{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:15px}
 #rawBox{display:none!important}
+.view-seg{margin:0 0 6px}
+.view-seg button{height:32px}
+.co-sec{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.co-head{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 14px;text-align:left}
+.co-head .co-n{flex:1;font-weight:650;font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.co-head .co-c{font-size:13px;color:var(--pri);background:var(--pri-soft);border-radius:10px;padding:1px 8px}
+.co-head .co-a{color:var(--sub);transition:transform .2s}
+.co-sec.open .co-a{transform:rotate(90deg)}
+.co-head .co-who{font-size:13px;color:var(--sub);font-weight:400;margin-left:6px}
+.co-body{display:flex;flex-direction:column;gap:6px;padding:0 8px 8px}
+.co-body .item{border-color:#ecede7}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -175,6 +186,7 @@ h4{margin:22px 4px 8px;font-size:14px;color:var(--sub);font-weight:600}
  </div>
  <div class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="이름, 회사, 전화번호 검색" autocomplete="off"></div>
  <div class="chips" id="chips" role="toolbar" aria-label="그룹"></div>
+ <div class="seg view-seg" id="viewSeg"><button type="button" data-view="card">명함별</button><button type="button" data-view="company">업체별</button></div>
 </div></header>
 
 <div class="wrap" id="fileBanner" hidden style="padding:0 16px"><div class="progress err" style="margin:6px 0 4px">지금은 PC에 있는 파일로 열려 있습니다. 휴대폰과 같은 명함을 보려면 인터넷 주소로 여세요.<br><a id="webLink" style="color:inherit;font-weight:700" href="https://namws-creator.github.io/cardbook/">인터넷 주소로 열기 →</a></div></div>
@@ -317,6 +329,7 @@ function toast(msg){const t=$('#toast'),top=[...document.querySelectorAll('dialo
 const norm=s=>(s||'').toLowerCase().replace(/[\s\-().]/g,'');
 function render(){
  $('#total').textContent=cards.length?cards.length+'장':'';
+ for(const b of document.querySelectorAll('#viewSeg button'))b.setAttribute('aria-pressed',String(b.dataset.view===viewMode));
  const counts={};for(const c of cards)counts[c.group]=(counts[c.group]||0)+1;
  if(curGroup&&!groups.includes(curGroup))curGroup='';
  const chips=$('#chips');chips.replaceChildren(
@@ -329,12 +342,34 @@ function render(){
  list.sort(sortMode==='recent'?(a,b)=>(b.created||0)-(a.created||0):sortMode==='company'?(a,b)=>ko(a.company,b.company)||ko(a.name,b.name):(a,b)=>ko(a.name,b.name));
  const box=$('#list');
  if(!list.length){box.replaceChildren(el('div',{class:'empty'},el('strong',{},q?'검색 결과가 없습니다':cards.length?'이 그룹에 명함이 없습니다':'첫 명함을 촬영해 보세요'),q?'다른 검색어를 입력해 보세요.':'아래 [명함 촬영]을 누르면 글자를 자동으로 읽어 옵니다.'));return}
- box.replaceChildren(...list.map(c=>el('button',{class:'item',onclick:()=>openView(c)},
+ if(viewMode==='company'){box.replaceChildren(...companySections(list,!!q));return}
+ box.replaceChildren(...list.map(itemEl));
+}
+function itemEl(c,inCompany){return el('button',{class:'item',onclick:()=>openView(c)},
   c.img?el('img',{class:'thumb',src:c.img,alt:'',loading:'lazy'}):el('div',{class:'thumb'},(c.name||c.company||'?').slice(0,1)),
   el('div',{class:'txt'},
    el('div',{class:'n'},c.name||c.company||'(이름 없음)',c.title?el('span',{},c.title):null),
-   el('div',{class:'c'},[c.company&&c.name?c.company:'',c.dept].filter(Boolean).join(' · ')||c.mobile||c.phone||'',!curGroup&&c.group?el('span',{class:'tag'},c.group):null)))));
+   el('div',{class:'c'},(inCompany?[c.dept,c.mobile||c.phone]:[c.company&&c.name?c.company:'',c.dept]).filter(Boolean).join(' · ')||c.mobile||c.phone||'',!curGroup&&c.group?el('span',{class:'tag'},c.group):null)))}
+/* ---------- 업체별 보기 ---------- */
+let viewMode=localStorage.getItem('cardbook-view')||'card';const openCos=new Set();
+const coKey=c=>(c||'').replace(/주식회사|\(주\)|㈜|\(유\)|유한회사|합자회사|co\.?,?\s*ltd\.?|inc\.?|corp\.?|[\s.,·\-]/gi,'').toLowerCase();
+function companySections(list,expandAll){
+ const map=new Map();
+ for(const c of list){const k=coKey(c.company)||'~';if(!map.has(k))map.set(k,[]);map.get(k).push(c)}
+ const nameOf=arr=>{const cnt={};for(const c of arr)if(c.company)cnt[c.company]=(cnt[c.company]||0)+1;return Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]?.[0]||'회사 미입력'};
+ const secs=[...map.entries()].map(([k,arr])=>({k,arr,name:k==='~'?'회사 미입력':nameOf(arr)}));
+ secs.sort((a,b)=>(a.k==='~')-(b.k==='~')||a.name.replace(/^\(주\)|^㈜|^주식회사\s*/,'').localeCompare(b.name.replace(/^\(주\)|^㈜|^주식회사\s*/,''),'ko'));
+ return secs.map(({k,arr,name})=>{
+  const open=expandAll||openCos.has(k)||secs.length===1;
+  const who=arr.slice(0,3).map(c=>c.name).filter(Boolean).join(', ')+(arr.length>3?' 외':'');
+  const sec=el('div',{class:'co-sec'+(open?' open':'')},
+   el('button',{type:'button',class:'co-head','aria-expanded':String(open),onclick:()=>{openCos.has(k)?openCos.delete(k):openCos.add(k);render()}},
+    el('span',{class:'co-n'},name,open?null:el('span',{class:'co-who'},who)),el('span',{class:'co-c'},arr.length+'명'),el('span',{class:'co-a'},'›')),
+   open?el('div',{class:'co-body'},...arr.map(c=>itemEl(c,true))):null);
+  return sec;
+ });
 }
+$('#viewSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;viewMode=b.dataset.view;localStorage.setItem('cardbook-view',viewMode);render()};
 $('#q').oninput=e=>{query=e.target.value;render()};
 
 /* ---------- 그룹 ---------- */
